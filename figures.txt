@@ -1,0 +1,30 @@
+FIGURES - Uncertainty-Aware Vertebral Landmark Detection and Spondylolisthesis Measurement on Lateral Lumbar Radiographs
+Repository: https://github.com/YOUR_GITHUB_USERNAME/YOUR_REPO_NAME
+
+Fig. 1: Stages 1 and 2: detection by consensus and corner refinement with HRNet-W32 + DARK
+https://raw.githubusercontent.com/YOUR_GITHUB_USERNAME/YOUR_REPO_NAME/main/paper/figures/fig1_detection_refinement.png
+
+Fig. 2: Stages 3 and 4: measurements, split conformal intervals (edge/middle radii) and referral gate
+https://raw.githubusercontent.com/YOUR_GITHUB_USERNAME/YOUR_REPO_NAME/main/paper/figures/fig2_measurement_uncertainty_referral.png
+
+Fig. 3: Training, calibration and evaluation protocol
+https://raw.githubusercontent.com/YOUR_GITHUB_USERNAME/YOUR_REPO_NAME/main/paper/figures/fig3_protocol.png
+
+Fig. 4: Corner schema and geometry of slip percentage
+https://raw.githubusercontent.com/YOUR_GITHUB_USERNAME/YOUR_REPO_NAME/main/paper/figures/fig4_slip_geometry.png
+
+Fig. 5: Corner accuracy (PCK at 0.02, 0.05, 0.10) per estimator
+https://raw.githubusercontent.com/YOUR_GITHUB_USERNAME/YOUR_REPO_NAME/main/paper/figures/fig5_corner_accuracy.png
+
+Fig. 6: Slip MAE for the five point estimates with 95% bootstrap CIs
+https://raw.githubusercontent.com/YOUR_GITHUB_USERNAME/YOUR_REPO_NAME/main/paper/figures/fig6_slip_mae.png
+
+Fig. 7: Slip error by level pair and coverage by level (global vs two groups)
+https://raw.githubusercontent.com/YOUR_GITHUB_USERNAME/YOUR_REPO_NAME/main/paper/figures/fig7_level_coverage.png
+
+Fig. 8: Spread-scaled vs fixed-width intervals across spread terciles
+https://raw.githubusercontent.com/YOUR_GITHUB_USERNAME/YOUR_REPO_NAME/main/paper/figures/fig8_spread.png
+
+Fig. 9: Missed vertebrae: mixed-source vs BUU-only training
+https://raw.githubusercontent.com/YOUR_GITHUB_USERNAME/YOUR_REPO_NAME/main/paper/figures/fig9_missed_vertebrae.png
+
