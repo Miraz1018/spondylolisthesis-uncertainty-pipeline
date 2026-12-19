@@ -1,0 +1,31 @@
+\documentclass[journal]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\hl}[1]{\colorbox{yellow}{#1}}
+
+\begin{document}
+\title{Uncertainty-Aware Vertebral Landmark Detection and Spondylolisthesis Measurement on Lateral Lumbar Radiographs}
+\author{}
+\markboth{}{Miraj \MakeLowercase{\textit{et al.}}: Uncertainty-aware spondylolisthesis measurement}
+\maketitle
+
+\begin{abstract}
+Spondylolisthesis is graded from the percentage by which one lumbar vertebra slips over the one below, yet automatic measurement systems usually report a single number with no statement of how far it can be trusted. We present a four-stage pipeline for lateral lumbar radiographs that (i) detects the vertebrae L1--S1 by a consensus of three YOLOv8s-pose models and a Keypoint R-CNN, (ii) refines four corners per vertebra with HRNet-W32 and DARK sub-pixel decoding, (iii) derives slip percentage, lordosis, disc height index and wedge ratio from the corners, and (iv) attaches a 90\% split-conformal interval to each measurement and refers unreliable cases to a clinician. Images were split by patient, and all confidence intervals are bootstrapped over images. On 59 test radiographs from BUU-LSPINE, HRNet with DARK gave a mean corner error of 0.036 endplate widths and a slip error of 2.86 percentage points; the four-model ensemble was not more accurate. One global conformal radius under-covered the end levels (0.85 at L1/L2, 0.82 at L5/S1), whereas level-aware calibration with separate edge and middle radii reached 0.951 overall and at least 0.93 at every level, at an 11\% wider mean interval. Model disagreement was only a weak indicator of individual error (Spearman 0.054). On 90 held-out images from a different series the detector consensus missed 55\% of vertebrae, which shows that coverage must always be reported together with the referral rate. The system is a research prototype and is not clinically validated; the referral gate is specified but not yet evaluated on the test set.
+\end{abstract}
+
+\begin{IEEEkeywords}
+spondylolisthesis, vertebral landmark detection, lateral lumbar radiograph, conformal prediction, uncertainty quantification, HRNet, YOLOv8-pose, referral to clinician
+\end{IEEEkeywords}
+
+\input{body}
+
+\begin{thebibliography}{99}
+\input{refs_items}
+\end{thebibliography}
+\end{document}
