@@ -1,0 +1,306 @@
+\section{Introduction}
+Spondylolisthesis is the forward slip of one vertebra over the vertebra below it. It is most common at L5/S1 and L4/L5, and it is graded on a lateral radiograph with the Meyerding system, which classifies severity by the percentage of slip \cite{r2}. Measuring that percentage by hand is slow, and although inter-observer reliability of slip percentage has been rated excellent (correlations above 0.75) \cite{r31}, agreement between readers is not perfect. A reliable automatic measurement would therefore be useful, particularly where specialist radiologists are scarce.
+
+Deep learning has been applied to this task in three ways: image-level classification \cite{r19}, vertebra segmentation with a slip flag \cite{r1}, and keypoint models that derive several lumbosacral parameters \cite{r3,r4,r5,r21}. The strongest published system reports a slip error of 1.95--2.93 percentage points against the mean of three surgeons \cite{r3}. These studies report average agreement. They do not say how reliable an individual measurement is, and a clinician looking at one radiograph cannot tell a trustworthy value from a poor one.
+
+Conformal prediction offers a distribution-free way to attach an interval with a stated coverage to any point predictor \cite{r6,r7,r8}. It has been used for anatomical landmarks \cite{r9}, for stenosis grading on MRI \cite{r10,r24} and for volume estimates \cite{r25}. Importantly, Cina \emph{et al.} found that coverage fell to 0.77 at L5/S1 when one calibration was used for all levels \cite{r10}. We found no study that places a calibrated interval on slip percentage, corrects it for the lumbar level, tests whether model disagreement helps, or reports what happens when the detector fails on images from another series.
+
+This paper closes these four gaps. Our contributions are:
+\begin{enumerate}
+\item \textbf{A measurement pipeline with calibrated intervals.} Vertebrae are detected by a model consensus, corners are refined by HRNet-W32 with DARK decoding, and slip percentage, lordosis, disc height index and wedge ratio are computed from the corners, each with a 90\% split-conformal interval.
+\item \textbf{Level-aware calibration.} We show that one global radius under-covers L1/L2 and L5/S1, and that two radii (edge and middle levels) restore coverage to at least 0.93 at every level.
+\item \textbf{An honest test of the ensemble.} With bootstrap confidence intervals over images, a single HRNet+DARK model matches the four-model ensemble, and model disagreement is only a weak signal of error.
+\item \textbf{Failure reporting.} We measure detection failure on 90 held-out images, run a training-source ablation, and define a referral rule for unreliable cases.
+\end{enumerate}
+The rest of the paper is organised as follows. Section~\ref{sec:rel} reviews related work, Section~\ref{sec:method} describes the data and method, Section~\ref{sec:res} reports the results, Section~\ref{sec:disc} discusses limitations, and Section~\ref{sec:conc} concludes.
+
+\section{Related Work}\label{sec:rel}
+\subsection{Detection and Measurement of Spondylolisthesis}
+Early work treated spondylolisthesis as image classification with fine-tuned CNNs, which gives neither a measurement nor a level \cite{r19}. Trinh \emph{et al.} segmented the lumbar vertebrae and derived the slip, with 88.83\% detection accuracy on 706 radiographs from one hospital \cite{r1}. Klinwichit \emph{et al.} released BUU-LSPINE and reported baselines for vertebra detection, corner extraction (mean error 4.91~mm) and diagnosis (accuracy 92.26\%) \cite{r11}. Yuan \emph{et al.} trained a keypoint model on 1,240 lateral radiographs and measured several lumbosacral parameters, including slip percentage with ICC 0.90--0.92 \cite{r3}. Yao \emph{et al.} measured vertebral body and disc heights with 94--99\% of keypoints within 3~mm \cite{r4}. Cina \emph{et al.} \cite{r21} and Noh \emph{et al.} \cite{r5} localised landmarks on thoracolumbar and whole-spine radiographs. Ji \emph{et al.} measured slip on CT \cite{r20}.
+
+\subsection{Landmark Detection Architectures}
+One-stage detectors with a pose head, such as YOLOv8-pose \cite{r13}, and two-stage detectors such as Keypoint R-CNN \cite{r14} find objects and their keypoints in one pass. High-resolution networks keep a full-resolution branch throughout \cite{r15}, and DARK decoding recovers sub-pixel heatmap peaks \cite{r16}. On the Mendeley landmark set, Bansal \emph{et al.} compared YOLOv8-pose, YOLOv11-pose and Detectron2 Keypoint R-CNN, but computed neither slip percentage nor uncertainty \cite{r22}.
+
+\subsection{Uncertainty for Landmarks and Spinal Imaging}
+Salari \emph{et al.} used Monte Carlo dropout for landmark uncertainty on paraspinal MRI \cite{r23}; the estimate correlated with error but carries no coverage guarantee. Conformal prediction supplies that guarantee: Jonkers \emph{et al.} built prediction regions for 2D/3D landmarks \cite{r9}, Lu \emph{et al.} produced calibrated sets for stenosis grades \cite{r24}, Cina \emph{et al.} wrapped SpineNet in conformal prediction and observed the drop at L5/S1 \cite{r10}, and Lambert \emph{et al.} calibrated intervals for volumes \cite{r25}. None of these places an interval on a radiographic slip measurement. Table~\ref{tab:rel} summarises the studies closest to ours.
+
+\begin{table*}[!t]
+\caption{Summary of closely related studies}\label{tab:rel}
+\centering\small
+\begin{tabular}{@{}p{2.6cm}p{6.6cm}p{7.2cm}@{}}
+\toprule
+Study & Focus & Limitation relevant to this work\\
+\midrule
+Saravagi \cite{r19} & Pretrained CNNs classify radiographs as normal or spondylolisthesis & No measurement, level or uncertainty\\
+Trinh \cite{r1} & LumbarNet: segmentation and slip detection (706 images) & Single hospital; no prediction interval\\
+Klinwichit \cite{r11} & BUU-LSPINE dataset with detection, corner and diagnosis baselines & Dataset used here; no uncertainty\\
+Yuan \cite{r3} & Keypoints for lumbosacral parameters; slip MAE 1.95--2.93 & Average agreement only; no per-case reliability\\
+Yao \cite{r4} & Vertebral body and disc heights from keypoints & Heights only; no slip interval\\
+Bansal \cite{r22} & YOLOv8/v11-pose vs Detectron2 on the Mendeley set & No slip percentage, no intervals\\
+Salari \cite{r23} & Monte Carlo dropout for landmark uncertainty (MRI) & Heuristic; no coverage guarantee\\
+Jonkers \cite{r9} & Multi-output conformal prediction for landmarks & Landmark level, not clinical measurements\\
+Cina \cite{r10} & Conformal prediction on SpineNet grading (MRI) & Coverage of 0.77 at L5/S1 observed, not corrected\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Methodology}\label{sec:method}
+\subsection{Overview}
+The pipeline has four stages (Figs.~\ref{fig:a} and~\ref{fig:b}). Stage 1 finds each vertebra, Stage 2 refines its four corners, Stage 3 computes the clinical measurements, and Stage 4 attaches a calibrated interval and decides whether to report the value or refer the radiograph. Fig.~\ref{fig:c} shows how the data are used for training, calibration and testing.
+
+\begin{figure*}[!t]
+\centering\includegraphics[width=\textwidth]{figures/fig1_detection_refinement.png}
+\caption{\textbf{Stages 1 and 2.} Two detector families (three YOLOv8s-pose seeds and a Keypoint R-CNN) run on the full radiograph; Hungarian matching forms a consensus, the kept vertebrae are cropped to $256\times256$ pixels, and HRNet-W32 with DARK decoding outputs four corners per vertebra.}\label{fig:a}
+\end{figure*}
+
+\subsection{Datasets and Patient-Level Split}
+We used two public sources (Table~\ref{tab:data}). BUU-LSPINE provides lateral lumbar radiographs with edge-line annotations \cite{r11}; we used 400 lateral images. The Mendeley Spondylolisthesis Vertebral Landmark set annotates each vertebra with a box and four corner keypoints \cite{r12}. Our copy held 591 images: 501 with numeric identifiers and 90 named N\#-Olisthesis. We could not verify how these map to the description on the dataset page, so we make no claim that any subset comes from another hospital.
+
+Images were split by patient identifier into about 70\% training, 15\% validation and 15\% test before any training, stratifying the patient groups by source and by the presence of a listhesis diagnosis. The BUU-LSPINE test set has 59 images (285 level pairs) and the validation set 60 images. The 90 N\#-Olisthesis images were never used for training or calibration and serve only as a stress test; we call them \emph{held-out images from a different series}, not an external dataset. Their vertebrae are about 1.5 times larger relative to image width (0.178 against 0.118--0.121). Because the Mendeley page states that some of its content comes from BUU-LSPINE, we checked for duplicates: identifiers do not overlap, and the maximum correlation between high-pass filtered $96\times96$ versions of all image pairs, including horizontal flips, was 0.59, with no pair standing out.
+
+\begin{table}[!t]
+\caption{Data used in the study}\label{tab:data}
+\centering\small
+\begin{tabular}{@{}p{2.5cm}rp{3.7cm}@{}}
+\toprule
+Source & Images & Role\\
+\midrule
+BUU-LSPINE, lateral & 400 & Patient-level train/val/test; test = 59 images, 285 level pairs\\
+Mendeley, numeric ids & 501 & Patient-level train/val/test\\
+Mendeley, N\#-Olisthesis & 90 & Held-out stress test only\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Landmark Schema and Normalised Error}
+Each vertebra has four corners: anterior-superior (AS), posterior-superior (PS), anterior-inferior (AI) and posterior-inferior (PI), with the anterior side on the left of the image (Fig.~\ref{fig:geom}). Six vertebrae are modelled, L1 to S1; the sacrum has only its two superior corners. Pixel spacing is not available for BUU-LSPINE, so every corner error is divided by the width of the same vertebra's upper endplate:
+\begin{equation}
+e_k=\frac{\lVert\hat{\mathbf c}_k-\mathbf c_k\rVert_2}{\lVert \mathrm{AS}-\mathrm{PS}\rVert_2},
+\end{equation}
+where $\hat{\mathbf c}$ is the predicted and $\mathbf c$ the reference corner. Errors are therefore expressed in endplate widths, which is independent of image resolution.
+
+\begin{figure}[!t]
+\centering\includegraphics[width=0.85\columnwidth]{figures/fig4_slip_geometry.png}
+\caption{Corner schema and the geometry of slip percentage between an upper and a lower vertebra. The distance $d$ is the position of the upper PI corner along the lower endplate, measured from the lower PS corner.}\label{fig:geom}
+\end{figure}
+
+\subsection{Stage 1: Detection by Consensus}
+Two detector families run on the full radiograph resized to $1024\times1024$ pixels: YOLOv8s-pose \cite{r13} trained with three seeds (42, 43, 44), and a torchvision Keypoint R-CNN \cite{r14}. Each model outputs a box and four keypoints for every vertebra. The detections are matched across models with the Hungarian algorithm on the midpoint of each upper endplate, and a vertebra is kept when the models consistently find it. Kept boxes define the $256\times256$ crops and the L1--S1 order. A vertebra that is not consistently found is recorded as missed and later referred.
+
+\subsection{Stage 2: Corner Refinement with HRNet-W32 and DARK}
+Each crop is passed to HRNet-W32 \cite{r15}, which keeps four parallel branches at strides 4, 8, 16 and 32 with 32, 64, 128 and 256 channels. The three coarser branches are upsampled to $64\times64$ and concatenated with the finest, giving 480 channels. A $1\times1$ convolution with batch normalisation and ReLU, followed by a $1\times1$ convolution, outputs four $64\times64$ heatmaps, one per corner. The training target for corner $k$ at position $(x_k,y_k)$ is a Gaussian with $\sigma=2$~px, and the network is trained with the mean squared error between predicted and target heatmaps, masked for corners that are absent from the annotation:
+\begin{equation}
+H_k(x,y)=\exp\!\left[-\frac{(x-x_k)^2+(y-y_k)^2}{2\sigma^2}\right].
+\end{equation}
+At test time DARK decoding \cite{r16} smooths each heatmap with a Gaussian ($7\times7$ kernel, $\sigma=1.5$), takes its logarithm, and locates the peak at sub-pixel precision by a Taylor expansion around the maximum $\mathbf m$:
+\begin{equation}
+\boldsymbol\mu=\mathbf m-(D'')^{-1}D',
+\end{equation}
+where $D'$ and $D''$ are the first and second derivatives of the smoothed log-heatmap, estimated by finite differences. The corners are mapped back to the radiograph. All measurements use these HRNet corners, because HRNet was the most accurate point estimator (Section~\ref{sec:corner}).
+
+\subsection{Stage 3: Measurements}
+For a level pair, let $\mathbf u$ be the unit vector from PS to AS of the lower vertebra and $w=\lVert \mathrm{AS}_{low}-\mathrm{PS}_{low}\rVert$ its upper endplate width. The slip percentage is the position of the upper vertebra's PI corner along the lower endplate, measured from the lower PS corner (positive for a forward slip):
+\begin{equation}
+s=100\cdot\frac{\left(\mathbf p^{up}_{PI}-\mathbf p^{low}_{PS}\right)\cdot\mathbf u}{w}.
+\end{equation}
+Lumbar lordosis L1--S1 is the angle between the upper endplates of L1 and S1. The disc height index of a level pair is the mean of the anterior gap $\lVert \mathrm{AI}_{up}-\mathrm{AS}_{low}\rVert$ and the posterior gap $\lVert \mathrm{PI}_{up}-\mathrm{PS}_{low}\rVert$ as a percentage of $w$. The wedge ratio of L1--L5 is anterior height divided by posterior height, times 100. Reference values are computed in the same way from the annotated corners. Slip is evaluated at the five pairs L1/L2 to L5/S1. A diagnostic threshold of 6.7\% was chosen from the ground-truth slip of the training and validation images and fixed before testing.
+
+\subsection{Stage 4: Split Conformal Calibration}
+The validation images form the calibration set. The nonconformity score of a pair is the absolute error $|\hat y_i-y_i|$. With $n$ scores and miscoverage $\alpha=0.10$, the radius is the empirical quantile
+\begin{equation}
+\hat q=\mathrm{Quantile}_{p}\big(\{|\hat y_i-y_i|\}_{i=1}^{n}\big),\quad p=\frac{\lceil (n+1)(1-\alpha)\rceil}{n},
+\end{equation}
+and the interval for a new case is
+\begin{equation}
+C_g(x)=\big[\hat y-\hat q_g,\ \hat y+\hat q_g\big],\qquad g\in\{\text{edge},\text{mid}\}.
+\end{equation}
+Under exchangeability of calibration and test cases, this interval contains the true value with probability at least 90\% on average over cases \cite{r7,r8}. Because errors are larger at the two ends of the lumbar spine, we compute the quantile separately for an edge group (L1/L2 and L5/S1) with radius $\hat q_{edge}$ and a middle group (L2/L3, L3/L4, L4/L5) with radius $\hat q_{mid}$, in the spirit of Mondrian conformal prediction \cite{r18}. We compare this with one global radius and with five per-level radii.
+
+\begin{figure*}[!t]
+\centering\includegraphics[width=\textwidth]{figures/fig2_measurement_uncertainty_referral.png}
+\caption{\textbf{Stages 3 and 4.} Four measurements are derived from the corners; split conformal prediction with separate edge and middle radii gives a 90\% interval, and the referral gate sends a case to a clinician if a vertebra was missed or the interval spans the 6.7\% threshold. The gate is a designed rule; its test-set evaluation is future work.}\label{fig:b}
+\end{figure*}
+
+\subsection{Referral Gate}
+A measurement is reported with its interval unless (i) a vertebra of the pair was missed by the detector consensus, or (ii) the interval contains the 6.7\% threshold, so that it cannot say whether the level is above or below it. In either case the radiograph is referred to a clinician (Fig.~\ref{fig:b}). We also study a variant that refers a fixed share of cases with the largest disagreement between model families. The gate is specified here but its test-set evaluation is future work.
+
+\subsection{Training and Implementation}
+All models were trained on the training partitions of both sources. Validation partitions selected checkpoints and calibrated the intervals; test partitions and the 90 held-out images were used only for evaluation. Implementation used PyTorch \cite{r26}, Ultralytics YOLOv8 \cite{r13} and timm \cite{r27} on free Kaggle NVIDIA T4 GPUs. The YOLO and R-CNN detectors used mild rotation ($\pm5^\circ$); YOLO also used scale jitter of 0.2 and no mosaic, and no model used flips, because a flip would swap the anterior and posterior corners. The R-CNN and HRNet used brightness and contrast jitter (0.8--1.2). HRNet crops were taken around the annotated boxes at random scale (1.15--1.45 times the box) and shift ($\pm0.08$ box sizes) during training, and around the detected boxes at test time. The checkpoint with the lowest validation corner error was kept (for the R-CNN, with a penalty for missed vertebrae). Table~\ref{tab:set} lists the settings.
+
+\begin{table}[!t]
+\caption{Training and implementation settings}\label{tab:set}
+\centering\small
+\begin{tabular}{@{}p{2.2cm}p{5.2cm}@{}}
+\toprule
+Component & Setting\\
+\midrule
+YOLOv8s-pose & COCO-pretrained; 3 seeds (42, 43, 44); input 1024 px; 100 epochs; batch 8; patience 30; confidence 0.25\\
+Keypoint R-CNN & torchvision ResNet-50-FPN, COCO-pretrained; input 1024 px; 30 epochs; batch 4; SGD, lr 0.01, momentum 0.9, weight decay $5\times10^{-4}$; patience 8; one model\\
+HRNet-W32 + DARK & timm hrnet\_w32, ImageNet-pretrained; input $256\times256$; heatmaps $64\times64$; $\sigma=2$ px; masked MSE loss; 40 epochs; batch 32; AdamW, lr $5\times10^{-4}$, weight decay $10^{-4}$; 1 warm-up epoch then cosine; patience 8\\
+Consensus & Hungarian matching on upper-endplate midpoints\\
+Conformal & $\alpha=0.10$; calibration on validation images; edge and middle radii\\
+Referral gate & Missed vertebra, or interval spans 6.7\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Evaluation Protocol}
+Corner accuracy is the percentage of correct keypoints (PCK) at thresholds $t=0.02$, 0.05 and 0.10 endplate widths, together with the mean corner error. Measurement accuracy is the mean absolute error (MAE), the intraclass correlation (ICC) and, for the other measurements, Pearson correlation. Interval quality is the empirical coverage and the mean half-width. Diagnostic ability for anterolisthesis is summarised by the area under the ROC curve (AUC). All 95\% confidence intervals are bootstrap intervals from 2,000 resamples of \emph{images}, not level pairs, because the pairs of one radiograph are correlated; paired comparisons use the same resamples. Results come from one training run. The baselines and ablations are: the four point estimators; one global, two-group and five per-level radii; fixed-width versus spread-scaled intervals; mixed-source versus BUU-only training; and the held-out stress test (Fig.~\ref{fig:c}).
+
+\begin{figure*}[!t]
+\centering\includegraphics[width=\textwidth]{figures/fig3_protocol.png}
+\caption{Training, calibration and evaluation protocol. Models are fitted on the training split, checkpoints and conformal radii come from the validation split, and the test split and the held-out series are used once, after the pipeline is frozen.}\label{fig:c}
+\end{figure*}
+
+\section{Experiments and Results}\label{sec:res}
+\subsection{Corner Accuracy}\label{sec:corner}
+Table~\ref{tab:corner} and Fig.~\ref{fig:pck} compare the corner estimators on the 59 BUU-LSPINE test images. HRNet with DARK had the lowest mean corner error (0.036 endplate widths) and the highest PCK at 0.02 and 0.10, while the mean of the three model families was marginally higher at 0.05. Both HRNet and the mean of three improved clearly on YOLOv8s-pose alone. On the Mendeley test split YOLOv8s-pose was again the weakest (PCK@0.05 of 0.652, against 0.741, 0.751 and 0.749 for Keypoint R-CNN, HRNet and the mean), with mean errors of 0.072, 0.055, 0.057 and 0.057.
+
+\begin{table}[!t]
+\caption{Corner accuracy on the BUU-LSPINE test set}\label{tab:corner}
+\centering\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Estimator & Error & PCK@.02 & PCK@.05 & PCK@.10\\
+\midrule
+YOLOv8s-pose (3 seeds) & 0.044 & 0.202 & 0.706 & 0.953\\
+Keypoint R-CNN & 0.045 & 0.335 & 0.826 & 0.955\\
+HRNet + DARK & \textbf{0.036} & \textbf{0.355} & 0.835 & \textbf{0.973}\\
+Mean of three & 0.037 & 0.352 & \textbf{0.853} & 0.964\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering\includegraphics[width=\columnwidth]{figures/fig5_corner_accuracy.png}
+\caption{Share of corners within 0.02, 0.05 and 0.10 endplate widths of the reference, per estimator (BUU-LSPINE test set).}\label{fig:pck}
+\end{figure}
+
+\subsection{Slip Accuracy and the Ensemble Question}
+Table~\ref{tab:slip} shows the slip MAE of five point estimates. Adding the Keypoint R-CNN to YOLO and then averaging three families reduced the error stepwise (paired improvements of 0.43, 0.39 and 0.82 points, the last from YOLO alone to the mean of three). HRNet alone gave the lowest error, 2.86 (95\% CI 2.55--3.22); its difference from the mean of three (3.10, 2.74--3.48) is within the overlap of the intervals. The same ordering of HRNet, median and mean appeared on the validation set (3.15, 3.21, 3.35). We therefore conclude that the four-model ensemble is not more accurate than HRNet alone. The slip ICC rose from 0.580 for YOLO to 0.686 for the three-family estimate, still below the ICC of 0.90--0.92 reported by Yuan \emph{et al.}\ \cite{r3}. The AUC for anterolisthesis was about 0.93, but only 8 test images were positive and we treat it as descriptive. Slip MAE by level pair was 3.70, 1.98, 2.38, 2.62 and 3.71 at L1/L2 to L5/S1 (Fig.~\ref{fig:level}a): the error is largest at the two ends.
+
+\begin{table}[!t]
+\caption{Slip MAE (percentage points) by point estimate}\label{tab:slip}
+\centering\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Point estimate & MAE & 95\% CI\\
+\midrule
+YOLOv8s-pose only & 3.92 & 3.52--4.32\\
++ Keypoint R-CNN & 3.49 & ---\\
+Mean of three & 3.10 & 2.74--3.48\\
+Median of three & 2.93 & ---\\
+HRNet + DARK only & \textbf{2.86} & 2.55--3.22\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering\includegraphics[width=\columnwidth]{figures/fig6_slip_mae.png}
+\caption{Slip MAE for the five point estimates with 95\% bootstrap confidence intervals over images.}\label{fig:mae}
+\end{figure}
+
+\subsection{Comparison with Published Work}
+Table~\ref{tab:cmp} places our result next to the closest published system. The comparison is indicative only, because the datasets, the levels measured and the reference standards differ: Yuan \emph{et al.} measured L4--S1 against the mean of three surgeons on 1,240 radiographs \cite{r3}, whereas we measure five levels against a single annotation on 59 test images. Our slip error lies at the upper end of their range, and our agreement is lower; corner errors cannot be compared directly because \cite{r11} reports millimetres and we report endplate widths.
+
+\begin{table}[!t]
+\caption{Indicative comparison for slip percentage}\label{tab:cmp}
+\centering\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & Slip MAE & ICC\\
+\midrule
+This work (HRNet) & 2.86 & 0.686 (three-family estimate)\\
+Yuan \emph{et al.} \cite{r3} & 1.95--2.93 & 0.90--0.92\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Calibrated Intervals and Level-Aware Coverage}
+With one global radius (half-width 6.85) the overall coverage was 0.909 (0.876--0.938), close to the 90\% target, but it hid a failure at the ends: 0.85 at L1/L2 and 0.82 at L5/S1 (Table~\ref{tab:cov}, Fig.~\ref{fig:level}b). Two groups of radii (edge half-width 8.97, middle 6.73) raised overall coverage to 0.951 (0.926--0.972), with 0.96 at L1/L2, 0.93 at L5/S1 and 0.95--0.97 at the middle levels, at a mean half-width of 7.60, 11\% wider than the global interval. Five per-level radii were unstable: half-widths of 9.3, 7.7, 10.7, 4.4 and 10.9 and L4/L5 coverage of only 0.80, because each level has just 54--60 calibration pairs. Two groups are therefore the better compromise. With half-widths of 6.7--9.0 points, about the size of the 6.7\% threshold, only cases well away from the threshold can be decided automatically.
+
+\begin{table}[!t]
+\caption{Empirical coverage of 90\% intervals by calibration scheme}\label{tab:cov}
+\centering\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Scheme & All & L1/L2 & L5/S1 & Half-width\\
+\midrule
+One global radius & 0.909 & 0.85 & 0.82 & 6.85\\
+Two groups (edge, mid) & \textbf{0.951} & \textbf{0.96} & \textbf{0.93} & 7.60\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering\includegraphics[width=\columnwidth]{figures/fig7_level_coverage.png}
+\caption{(a) Slip error by level pair. (b) Coverage of the 90\% interval by level pair for one global radius and for two groups; the dashed line marks the 90\% target.}\label{fig:level}
+\end{figure}
+
+\subsection{Is Model Disagreement a Useful Signal?}
+We defined the spread of a case as the disagreement between model families and asked whether large spread predicts large error. Across spread terciles the slip error was 2.51, 2.58 and 3.49, with a Spearman correlation of only 0.054 ($-0.051$ to 0.169). Intervals scaled by the spread were 20--24\% wider and did not give uniform coverage across terciles (Fig.~\ref{fig:spread}). Referring 10\%, 20\% or 30\% of cases by spread left the error of the kept cases at 2.58, 2.58 and 2.55, whereas an oracle that refers the cases with the largest true error would reach 2.10, 1.71 and 1.41. Disagreement between families is therefore a weak indicator of individual error, and we kept the fixed-width level-aware intervals.
+
+\begin{figure}[!t]
+\centering\includegraphics[width=\columnwidth]{figures/fig8_spread.png}
+\caption{Spread-scaled versus fixed-width intervals across spread terciles: (a) coverage, (b) mean half-width.}\label{fig:spread}
+\end{figure}
+
+\subsection{Other Measurements (Preliminary)}
+Table~\ref{tab:other} gives preliminary results for the other measurements, computed from the three-family mean with spread-scaled intervals, not from the final HRNet estimate with level-aware intervals. They should be re-computed before they are relied upon.
+
+\begin{table}[!t]
+\caption{Preliminary results for other measurements}\label{tab:other}
+\centering\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Measurement & MAE & Pearson $r$ & Coverage\\
+\midrule
+Lordosis L1--S1 & 3.55$^\circ$ & 0.905 & 0.863\\
+Disc height index & 2.98 & 0.695 & ---\\
+Wedge ratio & 6.26 & 0.550 & ---\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training Sources and Stress Test}
+Table~\ref{tab:src} compares YOLOv8s-pose (seed 42) trained on both sources with one trained on BUU-LSPINE only. On the BUU-LSPINE test set the BUU-only model was slightly more accurate in corner error (0.044 against 0.053), but the mixed model was far more robust elsewhere: on the Mendeley test split the miss rate fell from 20.7\% to 1.2\%, and on the 90 held-out images from 75.7\% to 41.6\% (Fig.~\ref{fig:missed}). The second source therefore does not help in-domain accuracy but is essential for robustness.
+
+On the 90 held-out images the full detector consensus missed 55\% of the vertebrae, and 38 of the 90 images had no detection at all, compared with 3.9\% missed vertebrae on the BUU-LSPINE test set and 2.0\% on the Mendeley test split. The consensus missed more than a single YOLO model on BUU-LSPINE (3.9\% against 1.1\%), so requiring agreement trades recall for precision. A zoom-out fallback reduced the single-model error on this series from 0.401 to 0.243. On the vertebrae that were detected, interval coverage was 0.81--0.87. These numbers show that a coverage figure is meaningful only together with the share of cases that reach the interval stage, which is the case for the referral gate.
+
+\begin{table}[!t]
+\caption{Mixed-source versus BUU-only training}\label{tab:src}
+\centering\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Test set & Err. mix & Err. BUU & Miss\% mix & Miss\% BUU\\
+\midrule
+BUU-LSPINE test & 0.053 & 0.044 & 1.1 & 1.7\\
+Mendeley test & 0.063 & 0.134 & 1.2 & 20.7\\
+90 held-out & 0.177 & 0.249 & 41.6 & 75.7\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering\includegraphics[width=\columnwidth]{figures/fig9_missed_vertebrae.png}
+\caption{Share of vertebrae missed by a YOLOv8s-pose model trained on both sources or on BUU-LSPINE only.}\label{fig:missed}
+\end{figure}
+
+\section{Discussion and Limitations}\label{sec:disc}
+Three findings stand out. First, a single high-resolution refinement network matched the four-model ensemble, so accuracy is not bought by stacking detectors; the detectors are still needed to localise the vertebrae. Second, average coverage can look correct while failing at the ends of the lumbar spine, where the clinically important L5/S1 level lies; level-aware calibration repairs this cheaply. Third, a coverage guarantee holds only for cases that reach the interval stage, and under distribution shift the consensus missed more than half of the vertebrae. The U-shaped error across levels (largest at L1/L2 and L5/S1) is probably related to image content at the ends of the field of view, but we did not test the cause.
+
+The study has limitations. (i) All conclusions rest on 59 test images, of which only 8 show anterolisthesis, so diagnostic results have wide intervals. (ii) Validation images were used both to select checkpoints and to calibrate intervals, which may make coverage slightly optimistic. (iii) The reference is a single annotation without inter-observer data or pixel spacing, so errors are in endplate widths and annotation noise cannot be separated; the ICC of 0.686 is below the 0.90--0.92 reported in \cite{r3}. (iv) Performance falls sharply on the held-out series, the two training sources are not independent sites, and the conformal guarantee does not hold under shift. (v) Results come from one training run; the Meyerding grade was not computed; and the referral gate and the other measurements were not evaluated with the final estimate. The system is a research prototype, not a clinical tool.
+
+\section{Conclusion and Future Work}\label{sec:conc}
+We presented a pipeline that converts vertebral corners on lateral lumbar radiographs into slip percentage, lordosis, disc height index and wedge ratio, each with a calibrated 90\% interval and a rule for referring unreliable cases. HRNet-W32 with DARK was the most accurate estimator (corner error 0.036, slip error 2.86 points), level-aware calibration restored coverage at the end levels, and a stress test on a different series exposed a high miss rate that must be reported alongside coverage.
+
+Future work, in order of priority: a clean final run reporting the referral rate with the error and coverage of the kept cases; five-fold patient-level cross-validation over the 400 BUU-LSPINE images (about 50 positive cases instead of 8); ICC and Bland--Altman agreement for the final estimate against inter-observer data, with pixel spacing to report millimetres; a separate calibration split; validation on radiographs from an independent hospital together with adaptive conformal methods under shift; and integration with DICOM and a reader study of the referral rule.
+
+\section*{Declarations}
+\textbf{Competing interests.} \hl{to be confirmed by the authors before submission}
+
+\textbf{Acknowledgments.} \hl{add funding and acknowledgments}
+
+\textbf{Data availability.} BUU-LSPINE \cite{r11} and the Mendeley Spondylolisthesis Vertebral Landmark set \cite{r12} are public. The patient-level split files and per-image result tables are in the project repository: \hl{GITHUB\_URL}.
+
+\textbf{Code availability.} \hl{GITHUB\_URL}; fixed seeds, saved weights and an ordered notebook are provided for reproducibility.
